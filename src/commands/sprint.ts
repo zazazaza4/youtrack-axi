@@ -2,6 +2,7 @@ import { ytGet } from '../client.js';
 import { Toon, toonEmpty } from '../toon.js';
 import type { Config } from '../config.js';
 import { homedir } from 'node:os';
+import { getFieldValue, isJsonOutput, issueId, printJson, type JsonOpts } from '../utils.js';
 
 interface YtAgile {
   id: string;
@@ -20,27 +21,21 @@ interface YtSprint {
 
 interface YtIssue {
   id: string;
+  idReadable?: string;
   summary: string;
   customFields: Array<{ name: string; value: unknown }>;
-}
-
-function getFieldValue(issue: YtIssue, fieldName: string): string {
-  const field = issue.customFields.find(f => f.name === fieldName);
-  if (!field?.value) return '';
-  const v = field.value as Record<string, string>;
-  return v['name'] ?? v['login'] ?? '';
 }
 
 function daysLeft(finishMs: number): number {
   return Math.ceil((finishMs - Date.now()) / (1000 * 60 * 60 * 24));
 }
 
-export async function sprintHome(config: Config): Promise<void> {
+export async function sprintHome(config: Config, opts: JsonOpts = {}): Promise<void> {
   const fields = [
     'id,name',
     'projects(id,shortName)',
     'currentSprint(id,name,finish,unresolvedIssuesCount',
-    'issues($top:50,id,summary,customFields(name,value(name,text,login))))',
+    'issues($top:50,id,idReadable,summary,customFields(name,value(name,text,login,fullName))))',
   ].join(',');
 
   const agiles = await ytGet<YtAgile[]>(config, '/agiles', fields, { '$top': '20' });
@@ -48,6 +43,11 @@ export async function sprintHome(config: Config): Promise<void> {
   const agile = config.defaultProject
     ? agiles.find(a => a.projects.some(p => p.shortName === config.defaultProject))
     : agiles[0];
+
+  if (isJsonOutput(opts)) {
+    printJson(agile ?? null);
+    return;
+  }
 
   const bin = process.execPath.replace(homedir(), '~');
 
@@ -72,7 +72,7 @@ export async function sprintHome(config: Config): Promise<void> {
   const daysStr = days > 0 ? `${days} days left` : `${Math.abs(days)} days overdue`;
 
   const rows = sprint.issues.map(issue => ({
-    id: issue.id,
+    id: issueId(issue),
     summary: issue.summary,
     state: getFieldValue(issue, 'State'),
     assignee: getFieldValue(issue, 'Assignee') || '<unassigned>',

@@ -1,17 +1,23 @@
 {
   "name": "youtrack-axi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "YouTrack CLI for AI agents — AXI compliant",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
     "youtrack-axi": "dist/index.js"
   },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {
     "@inquirer/prompts": "^7.0.0",

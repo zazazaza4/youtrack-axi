@@ -57,4 +57,9 @@ export async function runSetup(): Promise<void> {
 
   await saveConfig({ url: normalizedUrl, token, defaultProject });
   console.log('Config saved to ~/.config/youtrack-axi/config.json');
+
+  if (process.execPath.includes('.nvm')) {
+    console.log('\nTip (nvm): to make youtrack-axi available in non-interactive AI agent shells, symlink it into your PATH:');
+    console.log('  ln -sf "$(which youtrack-axi)" ~/.local/bin/youtrack-axi   # or /opt/homebrew/bin/youtrack-axi on macOS');
+  }
 }

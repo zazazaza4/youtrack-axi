@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 import { ytGet, YtError } from '../client.js';
 import { Toon, toonEmpty, toonError } from '../toon.js';
 import type { Config } from '../config.js';
+import { getFieldValue, isJsonOutput, issueId, printJson, type JsonOpts } from '../utils.js';
 
 interface YtProject {
   id: string;
@@ -13,6 +14,7 @@ interface YtProject {
 
 interface YtIssue {
   id: string;
+  idReadable?: string;
   summary: string;
   customFields: Array<{ name: string; value: unknown }>;
 }
@@ -23,8 +25,18 @@ interface YtCustomField {
   isPublic: boolean;
 }
 
-export async function listProjects(config: Config): Promise<void> {
+interface YtBundleValue {
+  name: string;
+  archived?: boolean;
+}
+
+export async function listProjects(config: Config, opts: JsonOpts = {}): Promise<void> {
   const projects = await ytGet<YtProject[]>(config, '/admin/projects', 'id,name,shortName', { '$top': '100' });
+
+  if (isJsonOutput(opts)) {
+    printJson(projects);
+    return;
+  }
 
   if (projects.length === 0) {
     toonEmpty('projects', '0 projects accessible');
@@ -43,7 +55,7 @@ export async function listProjects(config: Config): Promise<void> {
     .print();
 }
 
-export async function getProject(config: Config, id: string): Promise<void> {
+export async function getProject(config: Config, id: string, opts: JsonOpts = {}): Promise<void> {
   const fields = 'id,name,shortName,description,leader(login)';
   let project: YtProject;
   try {
@@ -53,6 +65,11 @@ export async function getProject(config: Config, id: string): Promise<void> {
       toonError(`project ${id} not found`);
     }
     throw e;
+  }
+
+  if (isJsonOutput(opts)) {
+    printJson(project);
+    return;
   }
 
   const t = new Toon()
@@ -67,7 +84,7 @@ export async function getProject(config: Config, id: string): Promise<void> {
   t.print();
 }
 
-export async function getProjectByName(config: Config, name: string): Promise<void> {
+export async function getProjectByName(config: Config, name: string, opts: JsonOpts = {}): Promise<void> {
   const projects = await ytGet<YtProject[]>(config, '/admin/projects', 'id,name,shortName', { '$top': '100' });
   const lower = name.toLowerCase();
   const match = projects.find(p =>
@@ -76,41 +93,47 @@ export async function getProjectByName(config: Config, name: string): Promise<vo
   if (!match) {
     toonError(`project "${name}" not found`, 'Run `youtrack-axi project list` to see all projects');
   }
-  await getProject(config, match!.id);
+  await getProject(config, match!.id, opts);
 }
 
-export async function getProjectIssues(config: Config, id: string): Promise<void> {
-  const issues = await ytGet<YtIssue[]>(config, '/issues', 'id,summary,customFields(name,value(name))', {
+export async function getProjectIssues(config: Config, id: string, opts: JsonOpts = {}): Promise<void> {
+  const issues = await ytGet<YtIssue[]>(config, '/issues', 'id,idReadable,summary,customFields(name,value(name))', {
     query: `project: ${id} #Unresolved`,
     '$top': '50',
   });
+
+  if (isJsonOutput(opts)) {
+    printJson(issues);
+    return;
+  }
 
   if (issues.length === 0) {
     toonEmpty('issues', `0 open issues in project ${id}`);
     return;
   }
 
-  const getState = (i: YtIssue): string => {
-    const f = i.customFields.find(f => f.name === 'State');
-    return (f?.value as { name?: string } | null)?.name ?? '';
-  };
-
   new Toon()
     .array('issues', ['id', 'summary', 'state'], issues.map(i => ({
-      id: i.id,
+      id: issueId(i),
       summary: i.summary,
-      state: getState(i),
+      state: getFieldValue(i, 'State'),
     })))
     .help(['Run `youtrack-axi issue get <id>` for full details'])
     .print();
 }
 
-export async function getProjectFields(config: Config, id: string): Promise<void> {
+export async function getProjectFields(config: Config, id: string, opts: JsonOpts = {}): Promise<void> {
   const fields = await ytGet<YtCustomField[]>(
     config,
     `/admin/projects/${id}/customFields`,
-    'id,field(name,fieldType(valueType)),isPublic'
+    'id,field(name,fieldType(valueType)),isPublic',
+    { '$top': '-1' }
   );
+
+  if (isJsonOutput(opts)) {
+    printJson(fields);
+    return;
+  }
 
   if (fields.length === 0) {
     toonEmpty('fields', `0 custom fields in project ${id}`);
@@ -127,11 +150,21 @@ export async function getProjectFields(config: Config, id: string): Promise<void
     .print();
 }
 
-export async function getFieldValues(config: Config, projectId: string, fieldName: string): Promise<void> {
+export interface GetFieldValuesOpts extends JsonOpts {
+  includeArchived?: boolean;
+}
+
+export async function getFieldValues(
+  config: Config,
+  projectId: string,
+  fieldName: string,
+  opts: GetFieldValuesOpts = {}
+): Promise<void> {
   const fields = await ytGet<YtCustomField[]>(
     config,
     `/admin/projects/${projectId}/customFields`,
-    'id,field(name)'
+    'id,field(name)',
+    { '$top': '-1' }
   );
   const match = fields.find(f => f.field.name.toLowerCase() === fieldName.toLowerCase());
   if (!match) {
@@ -141,12 +174,19 @@ export async function getFieldValues(config: Config, projectId: string, fieldNam
     );
   }
 
-  const values = await ytGet<Array<{ name: string }>>(
+  const allValues = await ytGet<YtBundleValue[]>(
     config,
     `/admin/projects/${projectId}/customFields/${match!.id}/bundle/values`,
-    'name',
-    { '$top': '50' }
+    'name,archived',
+    { '$top': '-1' }
   );
+
+  const values = opts.includeArchived ? allValues : allValues.filter(v => !v.archived);
+
+  if (isJsonOutput(opts)) {
+    printJson(values);
+    return;
+  }
 
   if (values.length === 0) {
     toonEmpty('values', `0 values for field "${fieldName}"`);
@@ -164,22 +204,26 @@ export function registerProjectCommands(program: Command, getConfig: () => Promi
   project
     .command('list')
     .description('List all accessible projects')
-    .action(async () => { await listProjects(await getConfig()); });
+    .option('--json', 'Output raw API JSON')
+    .option('--raw', 'Output raw API JSON (alias for --json)')
+    .action(async (opts: JsonOpts) => { await listProjects(await getConfig(), opts); });
 
   project
     .command('get [id]')
     .description('Get project details by short name or display name')
     .option('--name <name>', 'Find by display name instead of short name')
+    .option('--json', 'Output raw API JSON')
+    .option('--raw', 'Output raw API JSON (alias for --json)')
     .addHelpText('after', `
 Examples:
   youtrack-axi project get TW
   youtrack-axi project get --name "Teamwork"`)
-    .action(async (id: string | undefined, opts: { name?: string }) => {
+    .action(async (id: string | undefined, opts: { name?: string; json?: boolean; raw?: boolean }) => {
       const config = await getConfig();
       if (opts.name) {
-        await getProjectByName(config, opts.name);
+        await getProjectByName(config, opts.name, opts);
       } else if (id) {
-        await getProject(config, id);
+        await getProject(config, id, opts);
       } else {
         toonError('provide a project short name or use --name', 'Run `youtrack-axi project list` to see all projects');
       }
@@ -188,19 +232,29 @@ Examples:
   project
     .command('issues <id>')
     .description('List open issues in a project')
-    .action(async (id: string) => { await getProjectIssues(await getConfig(), id); });
+    .option('--json', 'Output raw API JSON')
+    .option('--raw', 'Output raw API JSON (alias for --json)')
+    .action(async (id: string, opts: JsonOpts) => { await getProjectIssues(await getConfig(), id, opts); });
 
   project
     .command('fields <id>')
     .description('List custom fields for a project')
-    .action(async (id: string) => { await getProjectFields(await getConfig(), id); });
+    .option('--json', 'Output raw API JSON')
+    .option('--raw', 'Output raw API JSON (alias for --json)')
+    .action(async (id: string, opts: JsonOpts) => { await getProjectFields(await getConfig(), id, opts); });
 
   project
     .command('field-values <id> <field>')
-    .description('Get valid values for a custom field')
+    .description('Get valid values for a custom field (excludes archived by default)')
+    .option('--include-archived', 'Include archived values')
+    .option('--json', 'Output raw API JSON')
+    .option('--raw', 'Output raw API JSON (alias for --json)')
     .addHelpText('after', `
 Examples:
   youtrack-axi project field-values TW State
-  youtrack-axi project field-values TW Priority`)
-    .action(async (id: string, field: string) => { await getFieldValues(await getConfig(), id, field); });
+  youtrack-axi project field-values TW Sprint
+  youtrack-axi project field-values TW Sprint --include-archived`)
+    .action(async (id: string, field: string, opts: GetFieldValuesOpts) => {
+      await getFieldValues(await getConfig(), id, field, opts);
+    });
 }
