@@ -2,6 +2,10 @@
   "name": "youtrack-axi",
   "version": "0.2.0",
   "description": "YouTrack CLI for AI agents — AXI compliant",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zazazaza4/youtrack-axi.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "bin": {
