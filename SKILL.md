@@ -76,6 +76,35 @@ youtrack-axi user get [<id>] [--login <login>]      # Get user by ID or login
 youtrack-axi user search "<query>"                  # Search users by name or login
 ```
 
+## Agent Recipes
+
+Common 1-step patterns (avoid extra `project fields` lookups when possible):
+
+- **Create a task from an existing ticket/epic** (inherits project, Type, Priority, Severity, Source, Swimlane, tags, and parent epic):
+  ```sh
+  youtrack-axi issue create --from TW-100 --summary "Implement token refresh" --sprint "Sprint 2026-10" --description-file /tmp/desc.md
+  ```
+- **Safely write/update long Markdown descriptions** (avoids shell-escaping issues with backticks/quotes):
+  ```sh
+  cat <<'EOF' | youtrack-axi issue update TW-101 --description -
+  ## Summary
+  Updated `auth.rs` handling.
+  EOF
+  ```
+- **Pick up a ticket and leave a status comment**:
+  ```sh
+  youtrack-axi issue command TW-101 --command "In Progress assign to me"
+  youtrack-axi issue comment TW-101 "Started work in branch \`fix/auth\`"
+  ```
+- **Read full ticket context in one call** (description + comments + all custom fields):
+  ```sh
+  youtrack-axi issue get TW-101 --full --comments --all-fields
+  ```
+- **Find current sprint name** (only active/non-archived sprints are returned):
+  ```sh
+  youtrack-axi project field-values TW Sprint
+  ```
+
 ## Output format
 
 Responses are TOON (Token-Oriented Object Notation) — compact key:value pairs for single objects and CSV-style tables for collections:
