@@ -1,0 +1,148 @@
+name: Release & Homebrew
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.3.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            run_tests: true
+          - target: x86_64-apple-darwin
+            os: macos-14
+            run_tests: false
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            run_tests: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            run_tests: true
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Run tests
+        if: matrix.run_tests
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package tarball and checksum
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          ARCHIVE="youtrack-axi-${TAG}-${TARGET}.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C "target/${TARGET}/release" youtrack-axi
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "dist/${ARCHIVE}" | awk '{print $1}' > "dist/${ARCHIVE}.sha256"
+          else
+            shasum -a 256 "dist/${ARCHIVE}" | awk '{print $1}' > "dist/${ARCHIVE}.sha256"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: artifacts/*
+          generate_release_notes: true
+
+      - name: Update Homebrew Formula
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          SHA_DARWIN_ARM64=$(cat "artifacts/youtrack-axi-${TAG}-aarch64-apple-darwin.tar.gz.sha256")
+          SHA_DARWIN_X64=$(cat "artifacts/youtrack-axi-${TAG}-x86_64-apple-darwin.tar.gz.sha256")
+          SHA_LINUX_ARM64=$(cat "artifacts/youtrack-axi-${TAG}-aarch64-unknown-linux-gnu.tar.gz.sha256")
+          SHA_LINUX_X64=$(cat "artifacts/youtrack-axi-${TAG}-x86_64-unknown-linux-gnu.tar.gz.sha256")
+
+          mkdir -p Formula
+          sed 's/^          //' <<EOF > Formula/youtrack-axi.rb
+          class YoutrackAxi < Formula
+            desc "Token-efficient YouTrack CLI for AI agents (AXI compliant)"
+            homepage "https://github.com/zazazaza4/youtrack-axi"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/zazazaza4/youtrack-axi/releases/download/v#{version}/youtrack-axi-v#{version}-aarch64-apple-darwin.tar.gz"
+                sha256 "${SHA_DARWIN_ARM64}"
+              end
+              on_intel do
+                url "https://github.com/zazazaza4/youtrack-axi/releases/download/v#{version}/youtrack-axi-v#{version}-x86_64-apple-darwin.tar.gz"
+                sha256 "${SHA_DARWIN_X64}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "https://github.com/zazazaza4/youtrack-axi/releases/download/v#{version}/youtrack-axi-v#{version}-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LINUX_ARM64}"
+              end
+              on_intel do
+                url "https://github.com/zazazaza4/youtrack-axi/releases/download/v#{version}/youtrack-axi-v#{version}-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LINUX_X64}"
+              end
+            end
+
+            def install
+              bin.install "youtrack-axi"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/youtrack-axi --version")
+            end
+          end
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/youtrack-axi.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update Homebrew formula for ${TAG}"
+            git push origin master
+          fi

@@ -1,26 +1,31 @@
 # youtrack-axi
 
-Token-efficient YouTrack CLI for AI agents. Outputs [TOON](https://toonformat.dev/) (key:value + CSV tables) instead of raw JSON — ~40% fewer tokens per response.
+Token-efficient YouTrack CLI for AI agents, written in Rust. Outputs [TOON](https://toonformat.dev/) (key:value + CSV tables) instead of raw JSON — ~40% fewer tokens per response, with instant native startup and no Node.js/`nvm` dependency.
 
 ## Install
 
-```sh
-npm install -g youtrack-axi
-```
-
-If you use `nvm` and run `youtrack-axi` from non-interactive AI agent shells (where `nvm` is not loaded), symlink the binary into a directory on your default `PATH`:
+### Homebrew (macOS & Linux)
 
 ```sh
-ln -sf "$(which youtrack-axi)" ~/.local/bin/youtrack-axi
-# or on Apple Silicon macOS:
-ln -sf "$(which youtrack-axi)" /opt/homebrew/bin/youtrack-axi
+brew tap zazazaza4/youtrack-axi https://github.com/zazazaza4/youtrack-axi
+brew install zazazaza4/youtrack-axi/youtrack-axi
 ```
 
-Or run without installing:
+To upgrade later:
 
 ```sh
-npx youtrack-axi <command>
+brew update && brew upgrade youtrack-axi
 ```
+
+### Cargo (from source)
+
+```sh
+cargo install --git https://github.com/zazazaza4/youtrack-axi
+```
+
+### Prebuilt binaries
+
+Download the latest tarball for macOS (Apple Silicon / Intel) or Linux (x86_64 / ARM64) from [GitHub Releases](https://github.com/zazazaza4/youtrack-axi/releases).
 
 ## Setup
 
@@ -28,7 +33,7 @@ npx youtrack-axi <command>
 youtrack-axi setup
 ```
 
-Saves your YouTrack base URL and token to config. Run once before using other commands.
+Saves your YouTrack base URL and token to `~/.config/youtrack-axi/config.json` (or set `YOUTRACK_URL` and `YOUTRACK_TOKEN` environment variables).
 
 ## Commands
 

@@ -1,0 +1,31 @@
+[package]
+name = "youtrack-axi"
+version = "0.3.0"
+edition = "2021"
+description = "YouTrack CLI for AI agents — AXI compliant"
+license = "MIT"
+repository = "https://github.com/zazazaza4/youtrack-axi"
+
+[[bin]]
+name = "youtrack-axi"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+dialoguer = "0.11"
+dirs = "5"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+[dev-dependencies]
+mockito = "1"
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"

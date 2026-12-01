@@ -9,7 +9,7 @@ description: >
 
 # youtrack-axi
 
-Token-efficient YouTrack CLI for AI agents. Outputs TOON format (key:value + CSV tables) instead of raw JSON — roughly 40% fewer tokens per response.
+Token-efficient YouTrack CLI for AI agents (native Rust binary). Outputs TOON format (key:value + CSV tables) instead of raw JSON — roughly 40% fewer tokens per response.
 
 ## Binary
 
@@ -17,22 +17,14 @@ Token-efficient YouTrack CLI for AI agents. Outputs TOON format (key:value + CSV
 youtrack-axi <command> [options]
 ```
 
-If not in PATH (for example, in non-interactive shells where `nvm` is not loaded), symlink it into a standard PATH directory once:
+Install via Homebrew (places `youtrack-axi` directly on PATH in `/opt/homebrew/bin` or `/usr/local/bin`, no `nvm` needed):
 
 ```sh
-ln -sf "$(which youtrack-axi)" ~/.local/bin/youtrack-axi
-# or on Apple Silicon macOS:
-ln -sf "$(which youtrack-axi)" /opt/homebrew/bin/youtrack-axi
+brew tap zazazaza4/youtrack-axi https://github.com/zazazaza4/youtrack-axi
+brew install zazazaza4/youtrack-axi/youtrack-axi
 ```
 
-Or locate and invoke it directly:
-
-```sh
-YOUTRACK_AXI="$(command -v youtrack-axi || ls ~/.nvm/versions/node/*/bin/youtrack-axi 2>/dev/null | tail -1)"
-"$YOUTRACK_AXI" <command>
-```
-
-First-time setup (saves credentials to config):
+First-time setup (saves credentials to `~/.config/youtrack-axi/config.json`):
 
 ```sh
 youtrack-axi setup
