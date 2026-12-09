@@ -50,7 +50,7 @@ youtrack-axi issue create --project <SHORT> --summary "<text>" \
   [--sprint <name>] [--swimlane <name>] [--tag <name>] [--parent <ID>] [--command "<cmd>"]
 youtrack-axi issue create --from <ID> --summary "<text>" [--sprint <name>] [--description-file <path>]
                                                     # Copy project, Type, Priority, Severity, Source, Swimlane, tags, parent from <ID>
-youtrack-axi issue update <ID> [--summary "<text>"] [--description "<text>" | --description - | --description-file <path>]
+youtrack-axi issue update <ID> [--summary "<text>"] [--description "<text>" | --description - | --description-file <path>] [--tag "<name>"]
 youtrack-axi issue comment <ID> "<text>"            # Add a comment (also supports --text "<text>", --text -, --text-file <path>)
 youtrack-axi issue command <ID> --command "<cmd>"   # Apply a YouTrack command (e.g. "In Progress", "assign to me")
 youtrack-axi issue filter [--assignee <login>] [--state <state>] [--priority <name>] [--project <SHORT>]

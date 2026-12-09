@@ -139,7 +139,7 @@ enum IssueCommand {
         #[command(flatten)]
         json: JsonFlag,
     },
-    /// Update issue summary and/or description
+    /// Update issue summary, description, and/or tags
     Update {
         id: String,
         /// New issue summary
@@ -151,6 +151,9 @@ enum IssueCommand {
         /// Read new issue description from a file
         #[arg(long = "description-file")]
         description_file: Option<String>,
+        /// Add tag (repeatable; supports spaces via REST API)
+        #[arg(long = "tag")]
+        tags: Vec<String>,
         #[command(flatten)]
         json: JsonFlag,
     },
@@ -336,6 +339,7 @@ fn run(cli: Cli) -> Result<Option<String>, AppError> {
                     summary,
                     description,
                     description_file,
+                    tags,
                     json,
                 } => issues::update_issue(
                     &client,
@@ -344,6 +348,7 @@ fn run(cli: Cli) -> Result<Option<String>, AppError> {
                         summary,
                         description,
                         description_file,
+                        tags,
                         json: json.enabled(),
                     },
                 )?,

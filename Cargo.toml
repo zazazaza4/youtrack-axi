@@ -1,6 +1,6 @@
 [package]
 name = "youtrack-axi"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "YouTrack CLI for AI agents — AXI compliant"
 license = "MIT"

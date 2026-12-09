@@ -20,7 +20,7 @@ const ISSUE_FIELDS_WITH_COMMENTS: &str = "id,idReadable,summary,description,crea
 const LIST_FIELDS: &str = "id,idReadable,summary";
 const DETAILED_FIELDS: &str =
     "id,idReadable,summary,customFields(name,value(name,text,login,fullName)),created,updated,resolved";
-const FROM_ISSUE_FIELDS: &str = "id,idReadable,project(id,shortName),customFields(name,value(name,text,login,fullName)),tags(name),links(direction,linkType(name,sourceToTarget,targetToSource),issues(id,idReadable))";
+const FROM_ISSUE_FIELDS: &str = "id,idReadable,project(id,shortName),customFields(name,value(name,text,login,fullName)),tags(id,name),links(direction,linkType(name,sourceToTarget,targetToSource),issues(id,idReadable))";
 
 const STANDARD_DISPLAY_FIELDS: &[&str] =
     &["Type", "State", "Priority", "Assignee", "Sprint", "Swimlane"];
@@ -29,6 +29,7 @@ const COPYABLE_FROM_FIELDS: &[&str] = &["Type", "Priority", "Severity", "Source"
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct YtTag {
+    id: Option<String>,
     name: String,
 }
 
@@ -441,6 +442,23 @@ pub struct CreateIssueOpts {
     pub json: bool,
 }
 
+fn resolve_tag_id(client: &YtClient, tag_name: &str) -> Result<String, AppError> {
+    let existing: Vec<YtTag> =
+        client.get("/tags", "id,name", &[("query", tag_name), ("$top", "50")])?;
+    if let Some(id) = existing
+        .into_iter()
+        .find(|t| t.name.eq_ignore_ascii_case(tag_name))
+        .and_then(|t| t.id)
+    {
+        return Ok(id);
+    }
+
+    let created: YtTag = client.post("/tags", &json!({ "name": tag_name }), Some("id,name"))?;
+    created
+        .id
+        .ok_or_else(|| AppError::runtime(format!("failed to resolve tag \"{tag_name}\""), None))
+}
+
 fn build_command_parts(
     issue_type: Option<&str>,
     priority: Option<&str>,
@@ -448,7 +466,6 @@ fn build_command_parts(
     sprint: Option<&str>,
     swimlane: Option<&str>,
     extra_fields: &[(String, String)],
-    tags: &[String],
     parent: Option<&str>,
     command: Option<&str>,
 ) -> Vec<String> {
@@ -474,13 +491,6 @@ fn build_command_parts(
     }
     for (name, val) in extra_fields {
         parts.push(format!("{name} {{{val}}}"));
-    }
-
-    let mut seen = HashSet::new();
-    for tag in tags {
-        if !tag.is_empty() && seen.insert(tag.clone()) {
-            parts.push(format!("tag {{{tag}}}"));
-        }
     }
 
     if let Some(p) = parent {
@@ -522,6 +532,30 @@ pub fn create_issue(client: &YtClient, opts: &CreateIssueOpts) -> Result<String,
         ));
     };
 
+    // Resolve tags via REST API (handles tags with spaces like "Frontend Guild Team" cleanly)
+    let mut seen_tag_names = HashSet::new();
+    let mut tag_ids: Vec<String> = Vec::new();
+    if let Some(ref_issue) = &ref_issue {
+        for tag in &ref_issue.tags {
+            let key = tag.name.to_lowercase();
+            if tag.name.is_empty() || !seen_tag_names.insert(key) {
+                continue;
+            }
+            let id = match &tag.id {
+                Some(id) if !id.is_empty() => id.clone(),
+                _ => resolve_tag_id(client, &tag.name)?,
+            };
+            tag_ids.push(id);
+        }
+    }
+    for tag_name in &opts.tags {
+        let key = tag_name.to_lowercase();
+        if tag_name.is_empty() || !seen_tag_names.insert(key) {
+            continue;
+        }
+        tag_ids.push(resolve_tag_id(client, tag_name)?);
+    }
+
     let description = resolve_text_input(opts.description.as_deref(), opts.description_file.as_deref())?;
 
     let mut body = serde_json::Map::new();
@@ -529,6 +563,10 @@ pub fn create_issue(client: &YtClient, opts: &CreateIssueOpts) -> Result<String,
     body.insert("summary".into(), json!(opts.summary));
     if let Some(desc) = description {
         body.insert("description".into(), json!(desc));
+    }
+    if !tag_ids.is_empty() {
+        let tags_json: Vec<Value> = tag_ids.iter().map(|id| json!({ "id": id })).collect();
+        body.insert("tags".into(), Value::Array(tags_json));
     }
 
     let created: YtCreatedIssue =
@@ -538,7 +576,6 @@ pub fn create_issue(client: &YtClient, opts: &CreateIssueOpts) -> Result<String,
     let mut priority = opts.priority.clone();
     let mut swimlane = opts.swimlane.clone();
     let mut extra_fields: Vec<(String, String)> = Vec::new();
-    let mut tags: Vec<String> = Vec::new();
     let mut parent = opts.parent.clone();
 
     if let Some(ref_issue) = &ref_issue {
@@ -561,15 +598,10 @@ pub fn create_issue(client: &YtClient, opts: &CreateIssueOpts) -> Result<String,
                 }
             }
         }
-        for tag in &ref_issue.tags {
-            tags.push(tag.name.clone());
-        }
         if parent.is_none() {
             parent = find_parent_issue_id(&ref_issue.links);
         }
     }
-
-    tags.extend(opts.tags.iter().cloned());
 
     let cmd_parts = build_command_parts(
         issue_type.as_deref(),
@@ -578,7 +610,6 @@ pub fn create_issue(client: &YtClient, opts: &CreateIssueOpts) -> Result<String,
         opts.sprint.as_deref(),
         swimlane.as_deref(),
         &extra_fields,
-        &tags,
         parent.as_deref(),
         opts.command.as_deref(),
     );
@@ -627,6 +658,7 @@ pub struct UpdateIssueOpts {
     pub summary: Option<String>,
     pub description: Option<String>,
     pub description_file: Option<String>,
+    pub tags: Vec<String>,
     pub json: bool,
 }
 
@@ -640,19 +672,44 @@ pub fn update_issue(client: &YtClient, id: &str, opts: &UpdateIssueOpts) -> Resu
         body.insert("description".into(), json!(desc));
     }
 
-    if body.is_empty() {
+    if body.is_empty() && opts.tags.is_empty() {
         return Err(AppError::usage(
-            "provide at least one of --summary, --description, or --description-file",
+            "provide at least one of --summary, --description, --description-file, or --tag",
             None,
         ));
     }
 
     let path = format!("/issues/{id}");
-    let updated: YtCreatedIssue = match client.post(&path, &Value::Object(body), Some("id,idReadable,summary")) {
-        Ok(v) => v,
-        Err(AppError::NotFound(_)) => return Err(AppError::runtime(format!("issue {id} not found"), None)),
-        Err(e) => return Err(e),
+    let updated: YtCreatedIssue = if !body.is_empty() {
+        match client.post(&path, &Value::Object(body), Some("id,idReadable,summary")) {
+            Ok(v) => v,
+            Err(AppError::NotFound(_)) => {
+                return Err(AppError::runtime(format!("issue {id} not found"), None))
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        match client.get(&path, "id,idReadable,summary", &[]) {
+            Ok(v) => v,
+            Err(AppError::NotFound(_)) => {
+                return Err(AppError::runtime(format!("issue {id} not found"), None))
+            }
+            Err(e) => return Err(e),
+        }
     };
+
+    if !opts.tags.is_empty() {
+        let tags_path = format!("/issues/{}/tags", updated.id);
+        let mut seen = HashSet::new();
+        for tag_name in &opts.tags {
+            let key = tag_name.to_lowercase();
+            if tag_name.is_empty() || !seen.insert(key) {
+                continue;
+            }
+            let tag_id = resolve_tag_id(client, tag_name)?;
+            let _: Value = client.post(&tags_path, &json!({ "id": tag_id }), Some("id,name"))?;
+        }
+    }
 
     let readable_id = issue_id(&updated.id, updated.id_readable.as_deref());
     let url = issue_url(client.config(), readable_id);
@@ -669,8 +726,11 @@ pub fn update_issue(client: &YtClient, id: &str, opts: &UpdateIssueOpts) -> Resu
     let mut t = Toon::new();
     t.scalar("updated", readable_id)
         .scalar("url", &url)
-        .scalar("summary", &updated.summary)
-        .help(&[format!("Run `youtrack-axi issue get {readable_id}` to view")]);
+        .scalar("summary", &updated.summary);
+    if !opts.tags.is_empty() {
+        t.scalar("tags", opts.tags.join(", "));
+    }
+    t.help(&[format!("Run `youtrack-axi issue get {readable_id}` to view")]);
     Ok(t.build())
 }
 
@@ -830,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn create_issue_resolves_short_name_and_applies_command() {
+    fn create_issue_resolves_short_name_tags_and_applies_command() {
         let mut server = Server::new();
         let m_proj = server
             .mock("GET", "/api/admin/projects/TW")
@@ -838,12 +898,22 @@ mod tests {
             .with_status(200)
             .with_body(r#"{"id":"78-0"}"#)
             .create();
+        let m_tags = server
+            .mock("GET", "/api/tags")
+            .match_query(Matcher::AllOf(vec![
+                Matcher::UrlEncoded("fields".into(), "id,name".into()),
+                Matcher::UrlEncoded("query".into(), "Frontend Guild Team".into()),
+            ]))
+            .with_status(200)
+            .with_body(r#"[{"id":"6-42","name":"Frontend Guild Team"}]"#)
+            .create();
         let m_create = server
             .mock("POST", "/api/issues")
             .match_query(Matcher::Any)
             .match_body(Matcher::Json(json!({
                 "project": {"id": "78-0"},
-                "summary": "New bug"
+                "summary": "New bug",
+                "tags": [{"id": "6-42"}]
             })))
             .with_status(200)
             .with_body(r#"{"id":"95-103","idReadable":"TW-103","summary":"New bug"}"#)
@@ -852,7 +922,7 @@ mod tests {
             .mock("POST", "/api/commands")
             .match_body(Matcher::Json(json!({
                 "issues": [{"id": "95-103"}],
-                "query": "Type {Bug} Priority {Major} Assignee alice Sprint {Sprint 10} tag {backend} subtask of TW-1"
+                "query": "Type {Bug} Priority {Major} Assignee alice Sprint {Sprint 10} subtask of TW-1"
             })))
             .with_status(200)
             .with_body("{}")
@@ -868,7 +938,7 @@ mod tests {
                 priority: Some("Major".into()),
                 assignee: Some("alice".into()),
                 sprint: Some("Sprint 10".into()),
-                tags: vec!["backend".into()],
+                tags: vec!["Frontend Guild Team".into()],
                 parent: Some("TW-1".into()),
                 ..Default::default()
             },
@@ -878,12 +948,13 @@ mod tests {
         assert!(out.contains("created: TW-103"));
         assert!(out.contains(&format!("url: {}/issue/TW-103", server.url())));
         m_proj.assert();
+        m_tags.assert();
         m_create.assert();
         m_cmd.assert();
     }
 
     #[test]
-    fn create_issue_from_copies_fields_tags_and_parent() {
+    fn create_issue_from_copies_fields_tags_with_spaces_and_parent() {
         let mut server = Server::new();
         let ref_body = json!({
             "id": "95-100",
@@ -896,7 +967,7 @@ mod tests {
                 {"name": "Source", "value": {"name": "Internal"}},
                 {"name": "Swimlane", "value": {"name": "Core"}}
             ],
-            "tags": [{"name": "api"}],
+            "tags": [{"id": "6-42", "name": "Frontend Guild Team"}],
             "links": [{
                 "direction": "INWARD",
                 "linkType": {"name": "Subtask", "targetToSource": "subtask of"},
@@ -909,9 +980,14 @@ mod tests {
             .with_status(200)
             .with_body(ref_body.to_string())
             .create();
-        let _m_create = server
+        let m_create = server
             .mock("POST", "/api/issues")
             .match_query(Matcher::Any)
+            .match_body(Matcher::Json(json!({
+                "project": {"id": "78-0"},
+                "summary": "Follow-up",
+                "tags": [{"id": "6-42"}]
+            })))
             .with_status(200)
             .with_body(r#"{"id":"95-104","idReadable":"TW-104","summary":"Follow-up"}"#)
             .create();
@@ -919,7 +995,7 @@ mod tests {
             .mock("POST", "/api/commands")
             .match_body(Matcher::Json(json!({
                 "issues": [{"id": "95-104"}],
-                "query": "Type {Task} Priority {Normal} Sprint {Sprint 11} Swimlane {Core} Severity {Critical} Source {Internal} tag {api} subtask of TW-1"
+                "query": "Type {Task} Priority {Normal} Sprint {Sprint 11} Swimlane {Core} Severity {Critical} Source {Internal} subtask of TW-1"
             })))
             .with_status(200)
             .with_body("{}")
@@ -939,6 +1015,7 @@ mod tests {
         .unwrap();
 
         assert!(out.contains("created: TW-104"));
+        m_create.assert();
         m_cmd.assert();
     }
 
@@ -972,5 +1049,48 @@ mod tests {
 
         assert!(out.contains("updated: TW-101"));
         m.assert();
+    }
+
+    #[test]
+    fn update_issue_attaches_tag_with_spaces_via_rest_api() {
+        let mut server = Server::new();
+        let _m_get = server
+            .mock("GET", "/api/issues/TW-101")
+            .match_query(Matcher::Any)
+            .with_status(200)
+            .with_body(r#"{"id":"95-101","idReadable":"TW-101","summary":"Existing"}"#)
+            .create();
+        let m_tags = server
+            .mock("GET", "/api/tags")
+            .match_query(Matcher::AllOf(vec![
+                Matcher::UrlEncoded("fields".into(), "id,name".into()),
+                Matcher::UrlEncoded("query".into(), "Frontend Guild Team".into()),
+            ]))
+            .with_status(200)
+            .with_body(r#"[{"id":"6-42","name":"Frontend Guild Team"}]"#)
+            .create();
+        let m_attach = server
+            .mock("POST", "/api/issues/95-101/tags")
+            .match_query(Matcher::Any)
+            .match_body(Matcher::Json(json!({"id": "6-42"})))
+            .with_status(200)
+            .with_body(r#"{"id":"6-42","name":"Frontend Guild Team"}"#)
+            .create();
+
+        let client = make_client(server.url());
+        let out = update_issue(
+            &client,
+            "TW-101",
+            &UpdateIssueOpts {
+                tags: vec!["Frontend Guild Team".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(out.contains("updated: TW-101"));
+        assert!(out.contains("tags: Frontend Guild Team"));
+        m_tags.assert();
+        m_attach.assert();
     }
 }

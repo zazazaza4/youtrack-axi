@@ -54,7 +54,7 @@ youtrack-axi issue create --project <SHORT> --summary "<text>" \
   [--type <name>] [--priority <name>] [--assignee <login>] \
   [--sprint <name>] [--swimlane <name>] [--tag <name>] [--parent <ID>] [--command "<cmd>"]
 youtrack-axi issue create --from <ID> --summary "<text>" [--sprint <name>]
-youtrack-axi issue update <ID> [--summary "<text>"] [--description "<text>" | --description - | --description-file <path>]
+youtrack-axi issue update <ID> [--summary "<text>"] [--description "<text>" | --description - | --description-file <path>] [--tag "<name>"]
 youtrack-axi issue comment <ID> "<text>"            # Add a comment (or --text "<text>", --text -, --text-file <path>)
 youtrack-axi issue command <ID> --command "<cmd>"   # Apply a command (e.g. "In Progress")
 youtrack-axi issue filter [--assignee <login>] [--state <state>] [--priority <name>] [--project <SHORT>]
